@@ -40,30 +40,25 @@ extern int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t *__restric
     return nil;
 }
 
-// iOS 18.0 - 18.4: x8A4 reads the values but can't find IODTNVRAM, so -V / -S go to nsx26
-+ (NSString *)nvramToolPath {
+// iOS 18.0 - 18.4: x8A4 can't find IODTNVRAM, and on some A12+ devices not even its own proc
++ (NSString *)nsx18Path {
     NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
     return v.majorVersion == 18 && v.minorVersion < 5 ? [self nsx26Path] : nil;
 }
 
 + (NSXResult *)runWithArguments:(NSArray<NSString *> *)arguments {
-    NSString *nvramTool = [self nvramToolPath];
-    if (!nvramTool || ![self toolPath]) return [self runTool:[self toolPath] arguments:arguments];
-    NSMutableArray *rest = [NSMutableArray array], *nvram = [NSMutableArray array];
-    for (NSUInteger i = 0; i < arguments.count; i++) {
-        NSString *a = arguments[i];
-        if ([a isEqualToString:@"-V"]) [nvram addObject:a];
-        else if ([a isEqualToString:@"-S"]) {
-            [nvram addObject:a];
-            if (i + 1 < arguments.count) [nvram addObject:arguments[++i]];
-        } else [rest addObject:a];
+    NSString *nsx26 = [self nsx18Path], *x8A4 = [self toolPath];
+    if (!nsx26 || !x8A4) return [self runTool:x8A4 arguments:arguments];
+    // nsx26 first, x8A4 only for the values it didn't print
+    NSXResult *result = [self runTool:nsx26 arguments:arguments];
+    NSDictionary *expect = @{@"-g": @"APNonce generator(", @"-n": @"Got APNonce (", @"-x": @"Got cryptex seed (", @"-t": @"Got cryptex nonce ("};
+    NSMutableArray *missing = [NSMutableArray array];
+    for (NSString *a in arguments) {
+        if (expect[a] && ![result.output containsString:expect[a]]) [missing addObject:a];
     }
-    if (!nvram.count) return [self runTool:[self toolPath] arguments:arguments];
-    NSXResult *second = [self runTool:nvramTool arguments:nvram];
-    if (!rest.count) return second;
-    NSXResult *result = [self runTool:[self toolPath] arguments:rest];
-    result.status = result.status ?: second.status;
-    result.output = [NSString stringWithFormat:@"%@\n--- nsx26 ---\n%@", result.output, second.output];
+    if (!missing.count) return result;
+    NSXResult *fallback = [self runTool:x8A4 arguments:missing];
+    result.output = [NSString stringWithFormat:@"%@\n--- x8A4 ---\n%@", result.output, fallback.output];
     return result;
 }
 
